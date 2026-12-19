@@ -15,9 +15,9 @@ Every version of the classifier is scored against **210 real issues from Microso
 
 | | |
 |---|---|
-| **Baseline accuracy** | 70.7% on 150 dev issues (prompt v1) |
-| **Main failure found** | 38 of 50 "questions" misread as bugs, traced to how VS Code's maintainers use the label |
-| **Cost per issue** | about $0.0002 (full 150-issue eval: $0.03) |
+| **Accuracy** | 70.7% → **88.7%** on 150 dev issues (prompt v1 → v2); **91.7%** on the 60-issue held-out test set |
+| **Main failure found and fixed** | 38 of 50 "questions" misread as bugs, traced to how VS Code's maintainers use the label; v2 cut that to 7 |
+| **Cost per issue** | about $0.00025 (full 150-issue eval: under $0.04) |
 | **Stack** | Python · Claude API (Haiku 5.5) · GitHub API |
 | **Status** | Classifier and eval pipeline done; agent tools, tracing and CI evals in progress ([roadmap](#roadmap)) |
 
@@ -74,6 +74,9 @@ flowchart LR
 | Prompt version | Change | Accuracy | Cost (150 issues) |
 |---|---|---|---|
 | v1 | Baseline: category names only, no definitions | **70.7%** (106/150) | $0.032 |
+| v2 | Repo-specific definitions; "question" = not a VS Code defect; ignore the reporter's template "Type" field | **88.7%** (133/150) | $0.037 |
+
+**Held-out test set (60 issues, run once, never tuned on):** v2 scored **91.7%** (55/60). The gain held on unseen issues, so the prompt did not overfit to dev. With 60 issues each one is worth ~1.7 points, so dev and test are best read as "about 90%" together.
 
 **Confusion matrix (v1, dev):** rows are the maintainer's label, columns are the model's guess.
 
@@ -86,6 +89,18 @@ flowchart LR
 **What the baseline shows:** bugs and feature requests are close to solved. Nearly all the error is one failure mode: **38 of 50 questions were classified as bugs.** Because of this, "bug" is only right 54% of the time the model says it (49 of 90 bug guesses), so the 98% bug recall overstates how useful the bug label is. See [failure #3](#3-a-label-means-what-the-team-uses-it-to-mean) for the cause. v2 targets this single error.
 
 Full run: 150 Claude calls, 214k input + 21k output tokens, **$0.0318**, 158 seconds (about $0.0002 per issue).
+
+**Confusion matrix (v2, dev):**
+
+| | → bug | → feature_request | → question | Recall |
+|---|---|---|---|---|
+| **bug** | **43** | 5 | 2 | 86% |
+| **feature_request** | 0 | **49** | 1 | 98% |
+| **question** | 7 | 2 | **41** | **82%** |
+
+**What changed:** questions misread as bugs fell from 38 to 7, and "bug" precision rose from 54% to 86% (43 of 50 bug guesses correct). Bug recall dropped from 98% to 86%, but v1's 98% came from labeling almost everything a bug. The new error to investigate next: 5 real bugs now read as feature requests, likely because the v2 definition of a feature request ("a change to how VS Code is designed to work") overlaps with bug reports that say "this should behave differently."
+
+**Ceiling:** reading v1's misses by hand, about a dozen issues labeled `*question` read like genuine VS Code bugs even to a person. No prompt can recover those from text alone, so some error is label noise rather than model error.
 
 ---
 
@@ -106,9 +121,16 @@ The bugs and surprises found while building this, and what was done about each.
 ### 3. A label means what the team uses it to mean
 **Symptom:** in the smoke test, both misses were `*question` issues classified as bugs. The full v1 eval confirmed it at scale: 38 of 50 questions were called bugs.
 **Cause:** both were error reports about **Visual Studio**, a different product. In this repo, `*question` doesn't mean "the user asked a question"; it means the maintainers judged the issue **not a defect in VS Code** and redirected it. The v1 prompt never said so.
-**Takeaway:** labels encode a team's conventions, not dictionary definitions. That's the next prompt revision.
+VS Code's own [triage wiki](https://github.com/microsoft/vscode/wiki/Automated-Issue-Triaging) lists `*question` among the labels used to close issues for "won't fix" reasons, so the meaning was documented; I found it only after the eval.
+**Fix:** v2 gives the model the maintainers' definitions. Questions misread as bugs dropped from 38 to 7.
+**Takeaway:** labels encode a team's conventions, not dictionary definitions. Read the customer's docs and examples before building.
 
-### 4. Windows-specific traps
+### 4. The model trusted the reporter, and was confidently wrong
+**Symptom:** several v1 misses were reasoned as "the issue is labeled Bug in its type field." Most of the 38 misses also carried confidence of 0.85–0.95.
+**Cause:** the issue template's "Type" dropdown is chosen by the reporter, not the maintainers, and the model treated it as the answer. High confidence on wrong answers means the score is not yet calibrated.
+**Fix:** v2 tells the model to ignore the template's "Type" field and decide whether the cause is in VS Code or elsewhere. Confidence stays unused for routing until it is checked against accuracy (calibration).
+
+### 5. Windows-specific traps
 - PowerShell 5.1's `>` writes **UTF-16**, which made `requirements.txt` show as binary on GitHub. Fixed with `Out-File -Encoding ascii`.
 - The Windows console can crash printing emoji from issue bodies; output is ASCII-sanitized, and all files are read and written as UTF-8 explicitly.
 
@@ -174,7 +196,8 @@ results/                   # one file per eval run, named by prompt version
 - [x] Eval set: 210 labeled issues, balanced, with a held-out test split
 - [x] Classifier with structured output
 - [x] Eval runner: baseline accuracy (70.7%) and confusion matrix
-- [ ] Prompt iteration with a tracked score history
+- [x] Prompt iteration with a tracked score history (v1 70.7% → v2 88.7% dev, 91.7% test)
+- [ ] Confidence calibration check before using confidence to route issues to a human
 - [ ] Agent loop with tools: duplicate search, labeling, commenting (dry-run by default)
 - [ ] Error handling: retries with backoff, step limits, resumable state
 - [ ] Tracing: tokens, latency, and cost per run
