@@ -7,11 +7,18 @@ from dotenv import load_dotenv
 load_dotenv()
 
 MODEL = "claude-haiku-5-5"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 PRICE_IN, PRICE_OUT = 0.10, 0.50  # USD per million tokens (Haiku 5.5; check the pricing page)
 
-SYSTEM_PROMPT = """You triage GitHub issues for a software project.
-Classify the issue into exactly one category: bug, feature_request, or question."""
+SYSTEM_PROMPT = """You triage GitHub issues for the VS Code repository.
+Classify each issue into exactly one category, the way this repo's maintainers label issues:
+
+- bug: a defect in VS Code itself. Something in VS Code or its built-in features behaves differently from how it is designed to, and the VS Code team would fix it in this repo.
+- feature_request: a request for new behavior, or a change to how VS Code is designed to work.
+- question: an issue the maintainers would close as not a VS Code defect, even if it reads like a bug report. This includes problems caused by other products or services (Visual Studio, GitHub Actions, Codespaces or course environments, third-party extensions), the user's own setup, code, permissions or policies, and requests for help using VS Code.
+
+The "Type" field in the issue template is chosen by the reporter, so do not rely on it.
+When an issue reports an error, decide whether the cause is in VS Code itself or somewhere else."""
 
 CLASSIFY_TOOL = {
     "name": "classify_issue",
